@@ -235,7 +235,7 @@ async function getOrdersData(eshopUri) {
                     const product = order.row_list[i]
                     let productId = product.product_number
                     let isSolomio = false;
-                    const isAction = ['58'].includes(productId.slice(0,2)) && actionArts.includes(productId + "");
+                    const isAction = ['60', '23', '24'].includes(productId.slice(0,2)) && actionArts.includes(productId + "");
                     //size transform
                     let sizeParts = product.variant_description.split(' ')
                     let size = sizeParts[2] ? sizeParts[2] : "";
@@ -583,25 +583,27 @@ async function getReturns(command) {
     try {
         const query = await returnsCollection.find().limit(100).sort({date: -1}).toArray()
         for (const curReturn of query) {
+          let invoice, vs
+          vs = curReturn.dobropis
+          invoice = curReturn.faktura
+          if (!invoice || !vs) {
             const fromOrder = await ordersCollection.findOne({number: curReturn.order})
-            let invoice = ''
-            if (fromOrder !== null ) invoice = fromOrder.invoice_number
+            if (fromOrder) { invoice = fromOrder.invoice_number }
             const returnOrder = await ordersCollection.findOne({
                 vyrizeno: 'f', 
                 invoice_note: 'Opravný daňový doklad k faktuře č. ' + invoice,
                 //"total_per_vat['21'].price_with_vat": curReturn.totalSum,
             })
-            
-            let vs =''
-            if (returnOrder !== null ) {
+            if (returnOrder) {
                 //console.log(returnOrder.total_per_vat['21'].price_with_vat, curReturn.totalSum)
                 vs = returnOrder.invoice_variable_symbol
             }
-            returns.push({
-                ...curReturn,
-                invoice,
-                vs
-            })
+          }
+          returns.push({
+              ...curReturn,
+              invoice,
+              vs
+          })
         }
     } catch(err) {
         console.log('Get returns data error:' + err.message)
@@ -713,32 +715,33 @@ async function saveSale(items, storeID, activeUser) {
     };
 
     //action prepare
-    if (['Outlet', 'Kotva'].includes(storeID)) {
+    if (['Kotva'].includes(storeID)) {
         const moreActionItems = [];
         items.forEach((item, index) => {
             if (item.count > 0) {
-                let actionReducer = 1;
+                let actionReducer = 0.8;
+                /*
                 if (item.productId.length > 7) {
                 //apparel
-                    if (['59'].some(prefix => item.productId.startsWith(prefix))) {
-                        actionReducer = 0.5 //actionArts.includes(item.productId) ? 1 : 0.5
-                        //actionReducer = actionArts.includes(item.productId) ? 0.7 : 1 
+                    const isAction = actionArts.includes(item.productId) || actionArtsOther.includes(item.productId)   
+                    if (['60'].some(prefix => item.productId.startsWith(prefix)) && isAction) {
+                        actionReducer = actionArts.includes(item.productId) ? 0.7 : 0.8
                         //actionReducer = actionArtsOther.includes(item.productId) ? 0.8 : 1
                     }
-                    items[index].storePrice = Math.floor(items[index].storePrice * actionReducer)
                 //shoes
                 } else {
-                    if (/^[1]/.test(item.productId) && storeID === 'Kotva') { 
-                        actionReducer = item.productType === "Sandály" ? 0.8 : 0.7
+                    if (/^[2]/.test(item.productId) && storeID === 'Kotva') { 
+                        actionReducer = 0.8 //actionArts.includes(item.productId) ? 0.7 : 1 
                     }
-                    if (/^[357]/.test(item.productId) && storeID === 'Kotva') {
+                    if (/^[468]/.test(item.productId) && storeID === 'Kotva') {
                         actionReducer = 0.5 
                     }
-                    if (/^[57]/.test(item.productId) && storeID === 'Outlet') { 
-                        actionReducer = specialArts.includes(item.productId) ? 0.7 : 0.7 
+                    if (/^[2468]/.test(item.productId) && storeID === 'Outlet') { 
+                        actionReducer = 0.7
                     }
-                    items[index].storePrice = Math.round(items[index].storePrice * actionReducer)
                 }
+                */
+                items[index].storePrice = Math.round(100 * items[index].storePrice * actionReducer) / 100
             }
         })
     };

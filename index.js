@@ -92,7 +92,7 @@ app.get('/auth', (req, res) => {
       prompt: 'consent',
       scope: 'https://www.googleapis.com/auth/userinfo.email'
     })
-  console.log('Login attempt...')
+  console.log(`Login attempt: ip ${req.ip} ${req.get('sec-ch-ua-platform')}`)
   res.redirect(connectionUrl)
 })
 
