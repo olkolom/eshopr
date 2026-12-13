@@ -10,9 +10,7 @@
     <table>
         <thead>
             <tr>
-                <th><input type="checkbox" 
-                    id="itemSelect" 
-                    onchange="toggleCB('itemSelect', <%= items.length %>, 'delivery', 'payment')"></th>
+                <th><input type="checkbox" id="itemSelect" aria-label="Vybrat všechno zboží"></th>
                 <th>Photo</th>
                 <th>Číslo produktu</th>
                 <th>Velikost</th>
@@ -53,11 +51,21 @@
             </tr>
         </tbody>
     </table>
+    <p id="goodsError" role="alert" tabindex="-1" <%= locals.goodsError ? '' : 'hidden' %>>Vyberte alespoň jednu položku zboží.</p>
+    <% const cardDefault = ['Platební karta', 'Platební karta online'].includes(payment?.trim()) %>
     <p>
+        <label><input type="radio" name="refundMethod" value="card" <%= cardDefault ? 'checked' : '' %>> Zpět na kartu</label>
+        <label><input type="radio" name="refundMethod" value="bank" <%= cardDefault ? '' : 'checked' %>> Číslo účtu</label>
+        <label><input type="radio" name="refundMethod" value="cancel"> Storno</label>
+        <label><input type="radio" name="refundMethod" value="unclaimed"> Nepřevzatá zásilka</label>
+    </p>
+    <p id="bankFields">
         <label for="acc">Číslo účtu: </label>
-        <input type="text" id="acc" name="acc">
-        <label for="bank"> / </label>
-        <input type="text" id="bank" name="bank">
+        <input type="text" id="acc" name="acc" size="38" placeholder="2000145399/0800 nebo IBAN">
+    </p>
+    <p id="refundFlags">
+        <label><input type="checkbox" name="withoutForm" value="1"> Bez formuláře</label>
+        <label><input type="checkbox" name="zasilkovna" value="1"> Zásilkovna</label>
     </p>
     <p>
         <label for="comment">Poznámka: </label>
@@ -68,18 +76,88 @@
         <a href="/return" class="button button1">Zpátky</a>
     </p>
     </form>
+    <script src="/public/refund-account.js"></script>
     <script type="text/javascript">
-        function toggleCB(id, length, id1, id2) {
-            const status = document.getElementById(id).checked
-            let index = 0
-            while (index < length) {
-                let element = document.getElementById(id + index)
-                if (element !== null) {element.checked = status}
-                index ++
+        const form = document.querySelector('form')
+        const fields = form.elements
+        function updateRefundFields() {
+            const method = fields.refundMethod.value
+            const hideFlags = method === 'cancel' || method === 'unclaimed'
+            document.getElementById('refundFlags').hidden = hideFlags
+            for (const flag of [fields.withoutForm, fields.zasilkovna]) {
+                flag.disabled = hideFlags
+                if (hideFlags) flag.checked = false
             }
-            document.getElementById(id1).checked=status
-            document.getElementById(id2).checked=status
+            const hideBank = method !== 'bank' || fields.withoutForm.checked
+            document.getElementById('bankFields').hidden = hideBank
+            fields.acc.disabled = hideBank
+            const required = !hideBank && !fields.comment.value.trim()
+            fields.acc.required = required
+            const input = fields.acc.value.trim()
+            let error = ''
+            if (required && !input) error = 'Není číslo účtu'
+            if (!hideBank && input && !parseRefundAccount(input)) {
+                error = 'Zadejte platné číslo účtu ve tvaru 2000145399/0800 nebo platný IBAN.'
+            }
+            fields.acc.setCustomValidity(error)
         }
+        form.addEventListener('input', updateRefundFields)
+        window.addEventListener('pageshow', updateRefundFields)
+        updateRefundFields()
+
+        const goods = Array.from(form.querySelectorAll('input[name="item"]'))
+        const selectAll = document.getElementById('itemSelect')
+        const goodsError = document.getElementById('goodsError')
+        function syncGoods() {
+            const count = goods.filter(item => item.checked).length
+            const all = count > 0 && count === goods.length
+            if (all || selectAll.checked) {
+                fields.delivery.checked = fields.payment.checked = all
+            }
+            selectAll.checked = all
+            selectAll.indeterminate = count > 0 && !all
+            if (count) goodsError.hidden = true
+        }
+        selectAll.addEventListener('change', () => {
+            for (const item of goods) item.checked = selectAll.checked
+            fields.delivery.checked = fields.payment.checked = selectAll.checked
+            syncGoods()
+        })
+        for (const item of goods) item.addEventListener('change', syncGoods)
+        function checkGoods() {
+            if (goods.some(item => item.checked)) return true
+            goodsError.hidden = false
+            return false
+        }
+        form.addEventListener('invalid', checkGoods, true)
+        form.addEventListener('submit', event => {
+            if (!checkGoods()) {
+                event.preventDefault()
+                goodsError.focus()
+            }
+        })
+        const rows = [...goods, fields.delivery, fields.payment]
+        let previousSelection
+        function updateSelection(event) {
+            const enteringCancel = event?.type === 'change' && fields.refundMethod.value === 'cancel'
+            const unclaimed = fields.refundMethod.value === 'unclaimed'
+            if (unclaimed && !previousSelection) previousSelection = rows.map(row => row.checked)
+            selectAll.disabled = unclaimed
+            rows.forEach((row, i) => {
+                row.disabled = unclaimed
+                if (unclaimed || enteringCancel) row.checked = true
+                else if (previousSelection) row.checked = previousSelection[i]
+            })
+            if (!unclaimed) previousSelection = undefined
+            selectAll.checked = goods.length > 0 && goods.every(item => item.checked)
+            selectAll.indeterminate = !selectAll.checked && goods.some(item => item.checked)
+            if (goods.some(item => item.checked)) goodsError.hidden = true
+        }
+        form.addEventListener('change', event => {
+            if (event.target.name === 'refundMethod') updateSelection(event)
+        })
+        window.addEventListener('pageshow', updateSelection)
+        updateSelection()
     </script>
 </body>
 </html>

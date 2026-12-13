@@ -1,3 +1,4 @@
+const { readRefund } = require('./refunds')
 const { google } = require('googleapis')
 const express = require('express')
 const session = require('express-session')
@@ -203,31 +204,30 @@ app.get("/return", (req, res)=> {
 
 app.get("/retsave", (req, res)=> {
   if (req.query.order === undefined ) {return res.redirect('/return')}
-  if (req.query.item === undefined ) {return res.send('Žadné zboží')}
-  if (req.query.acc === "" && req.query.comment === "") {return res.send('Není číslo účtu')}
   dataSource.getOrder(req.query.order)
   .then(orderData => {
-    let items = []
-    if (!Array.isArray(req.query.item)) items.push(orderData.items[req.query.item])
-    else req.query.item.forEach(item => items.push(orderData.items[parseInt(item, 10)]))
-    return {
-      order: req.query.order,
-      account: req.query.acc,
-      bank: req.query.bank,
-      delivery: req.query.delivery,
-      payment: req.query.payment,
-      items: items,
-      comment: req.query.comment,
+    const unclaimed = req.query.refundMethod === 'unclaimed'
+    const indices = unclaimed ? orderData.items.map((_, i) => String(i)) : [req.query.item].flat()
+    if (!indices.length || indices.some(i => typeof i !== 'string' || !/^(0|[1-9]\d*)$/.test(i) || !orderData.items[i])) {
+      return res.status(400).render('ret_form', { ...orderData, goodsError: true })
     }
+    const refund = readRefund(req.query)
+    if (refund.error) return res.status(400).send(refund.error)
+    const items = [...new Set(indices)].map(i => orderData.items[i])
+    return dataSource.saveReturn({
+      order: req.query.order,
+      ...refund,
+      delivery: unclaimed ? orderData.deliveryPrice : req.query.delivery,
+      payment: unclaimed ? orderData.paymentPrice : req.query.payment,
+      items,
+    }, orderData.skOrder).then(() => res.redirect("/returns"))
   })
-  .then(data => dataSource.saveReturn(data))
-  .then(data => res.redirect("/returns"))
 })
 
 app.get("/returns", (req, res)=> {
   const isAdmin = config.adminUsers.includes(req.session.user)
   if (req.query.orderid !== undefined ) {}
-  else dataSource.getReturns().then(data => res.render('returns', {...data, isAdmin}))
+  else dataSource.getReturns().then(data => res.render('returns', {...data, isAdmin, isReady: false}))
 })
 
 app.get("/ppl", (req, res, next)=> {
@@ -308,7 +308,8 @@ app.get("/abo", (req, res, next)=> {
         return res.send('Žádné platby na bankovní účet k refundaci')
       }
     }
-    return res.render('returns', {...data, isAdmin: true})
+    if (command === 'paid') return res.redirect('/abo')
+    return res.render('returns', {...data, isAdmin: true, isReady: true})
   })
 });
 

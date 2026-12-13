@@ -10,11 +10,15 @@
     <input type="text" id="order" name="orderid">
     <input type="submit" value="Hledat">
 </form>
-<p><a href="/return" class="button button1">Zpátky</a>
-<% if (isAdmin) { %>
-    <a href="/abo" class="button button1">ABO</a>
-    <a href="/abo?save=true" class="button button1">Uhrazeno</a>
-<% } %>
+<p>
+    <a href="<%= locals.isReady ? '/returns' : '/return' %>" class="button button1">Zpátky</a>
+    <% if (isAdmin && locals.isReady) { %>
+        <a href="/abo?type=card" class="button button1">Card</a>
+        <a href="/abo?type=abo" class="button button1">Bank</a>
+        <a href="/abo?save=true" class="button button1">Uhrazeno</a>
+    <% } else if (isAdmin) { %>
+        <a href="/abo" class="button button1">Ready</a>
+    <% } %>
 </p>
 <table>
     <tr>
@@ -22,23 +26,28 @@
         <th>Objednávka</th>
         <th>Faktura</th>
         <th>Ks</th>
-        <th>Častka</th>
+        <th>Částka</th>
+        <th>Z</th>
         <th>Vraceno</th>
         <th>Účet</th>
-        <th>Banka</th>
         <th>VS</th>
         <th>Pozn</th>
     </tr>
-    <% returns.forEach( item => { %>
+    <% returns.forEach(item => {
+        let account = item.account || ''
+        if (item.refundMethod === 'card') account = 'Karta'
+        else if (item.refundMethod === 'bank' && item.withoutForm && !account) account = 'Bez formuláře'
+        else if (item.bank) account += '/' + item.bank
+    %>
         <tr>
             <td><%= item.date %></td>
             <td><%= item.order %></td>
             <td><%= item.invoice %></td>
             <td><%= item.totalCount%></td>
             <td><%= item.totalSum%></td>
+            <td><%= item.zasilkovna ? 'Z' : '' %></td>
             <td><%= item.datePay%></td>
-            <td><%= item.account%></td>
-            <td><%= item.bank%></td>
+            <td><%= account %></td>
             <td><%= item.vs%></td>
             <td><%= item.comment%></td>
         </tr>

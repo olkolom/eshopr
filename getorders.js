@@ -1,3 +1,4 @@
+const { eligibleForRefund, buildReturn } = require('./refunds')
 const { MongoClient, ObjectId } = require('mongodb')
 
 const actionArts = [];
@@ -61,6 +62,17 @@ function getApiOrders (url, limit, date, after ) {
             console.log(err.message);
         })
     })
+}
+
+function slovakOrderMarker(order) {
+    const vat = order.total_per_vat
+    if (order.selected_currency?.code === 'EUR' && (vat?.[23] !== undefined || vat?.[0] !== undefined)) return '+'
+    const service = order.delivery.nazev_postovne.split(' - ')[0]
+    const slovakServices = ['GLS Slovensko', 'GLS ParcelShop Slovensko', 'PPL Slovensko', 'Zásilkovna Slovensko', 'DPD Slovensko']
+    if (slovakServices.includes(service)) return '!'
+    const { zip = '', phone = '' } = order.customer.delivery_information
+    if (['0', '8', '9'].includes(zip?.[0]) || phone?.slice(-9, -8) === '9') return '?'
+    return ''
 }
 
 async function getOrdersData(eshopUri) {
@@ -164,16 +176,8 @@ async function getOrdersData(eshopUri) {
                 let phone = order.customer.delivery_information.phone
                 let psc = order.customer.delivery_information.zip
                 
-                //finding SK orders
-                let skOrder = ''
-                if ( ['0','8','9'].includes(psc[0]) ) skOrder = '?'
-                if (phone.slice(phone.length - 9, phone.length - 8) == "9") skOrder = '?'
-                const deliveryService= order.delivery.nazev_postovne.split(' - ')[0]
-                const slDelivery = ['GLS Slovensko', 'GLS ParcelShop Slovensko', 'PPL Slovensko', 'Zásilkovna Slovensko', 'DPD Slovensko']
-                if (slDelivery.includes(deliveryService)) skOrder = '!'
-                const currency = order.selected_currency.code;
-                const exchangeRate = order.selected_currency.exchangeRate;
-                if (currency === 'EUR' && (order.total_per_vat['23'] !== undefined || order.total_per_vat[0] !== undefined)) { skOrder = '+' };
+                const skOrder = slovakOrderMarker(order)
+                const { code: currency, exchangeRate } = order.selected_currency
 
                 //Collect PPL data
                 const deliveryType = order.delivery.nazev_postovne;
@@ -438,9 +442,11 @@ async function getOrdersData(eshopUri) {
 } 
 
 async function getOrder(orderID) {
+    let orderData
     try {
         const order = await ordersCollection.findOne({number: orderID})
         orderData = {
+                skOrder: slovakOrderMarker(order),
                 id: order.id_order,
                 number: order.number,
                 name: order.customer.delivery_information.name,
@@ -541,35 +547,8 @@ async function getOrder(orderID) {
     return orderData
 } 
 
-async function saveReturn(data) {
-    const delivery = !data.delivery ? 0 : data.delivery * -1;
-    const payment = !data.payment ? 0 : data.payment * -1;
-    const date = new Date().toISOString().slice(0,10);
-    let newReturn = {
-        ...data,
-        delivery,
-        payment,
-        date,
-        totalSum: delivery + payment,
-        totalPriceDif: 0,
-        totalCount: 0,
-        datePay: '',
-        items: [],
-    };
-    data.items.forEach(item => {
-        let itemCount = item.count;
-        item.price = Math.round(item.price * -1 / item.count);
-        item.storePrice *= -1;
-        item.count = -1;
-        item.saved = false;
-        while (itemCount > 0) {
-            newReturn.totalSum += item.price;
-            newReturn.totalPriceDif += item.price - item.storePrice;
-            newReturn.totalCount--;
-            newReturn.items.push(item);
-            itemCount--;
-        };
-    });
+async function saveReturn(data, skOrder) {
+    const newReturn = buildReturn(data, skOrder)
     try {
         await returnsCollection.insertOne(newReturn)
     } catch(err) {
@@ -610,7 +589,8 @@ async function getReturns(command) {
     }
 
     if (command) {
-        const woPays = returns.filter(item => item.vs && item.datePay === '')
+        const woPays = returns.filter(item => item.vs && item.datePay === '' &&
+            (command === 'list' || eligibleForRefund(item, command)))
 
         if (command === "paid") {
             const date = new Date().toISOString().slice(0,10);
@@ -628,7 +608,6 @@ async function getReturns(command) {
             })
             console.log(` Loaded ${pGateRecords.length} pGate records `)
             return woPays.map( item => {
-                if (item.account.length > 0) { return item }
                 const pGateRecord = pGateRecords.find(record => record.esrOrderId === item.order);
                 if (pGateRecord) {
                     return { ...item, pGateId: pGateRecord.pGateId }
@@ -639,7 +618,7 @@ async function getReturns(command) {
         }
 
         if (command === "abo") {
-            return woPays.filter( item => item.account.length > 0 && item.bank.length > 0 )
+            return woPays
         }
 
         return { returns: woPays };
@@ -931,4 +910,4 @@ function init (mongoUri) {
     }
 }
 
-module.exports = { init }
+module.exports = { init, slovakOrderMarker }
