@@ -40,8 +40,8 @@
         else if (item.bank) account += '/' + item.bank
     %>
         <tr>
-            <td><%= item.date %></td>
-            <td><%= item.order %></td>
+            <td><a href="/return-info?id=<%= item._id %>"><%= item.date %></a></td>
+            <td><a href="/order?orderid=<%= encodeURIComponent(item.order) %>"><%= item.order %></a></td>
             <td><%= item.invoice %></td>
             <td><%= item.totalCount%></td>
             <td><%= item.totalSum%></td>

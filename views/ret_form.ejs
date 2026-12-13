@@ -73,11 +73,23 @@
     </p>
     <p>
         <button class="button button1" type="submit" name="order" value=<%= number %>>Uložit</button>
-        <a href="/return" class="button button1">Zpátky</a>
+        <a id="return-back" href="/return" class="button button1">Zpátky</a>
     </p>
     </form>
     <script src="/public/refund-account.js"></script>
     <script type="text/javascript">
+        const backLink = document.getElementById('return-back')
+        const source = document.referrer && new URL(document.referrer)
+        if (source && source.origin === location.origin && source.href !== location.href) {
+            backLink.href = source.href
+            backLink.addEventListener('click', event => {
+                if (history.length > 1 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+                    event.preventDefault()
+                    history.back()
+                }
+            })
+        }
+
         const form = document.querySelector('form')
         const fields = form.elements
         function updateRefundFields() {

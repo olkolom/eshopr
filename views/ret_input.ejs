@@ -32,7 +32,13 @@
         </tr>
     <% orders.forEach((order, index) => { %>
         <tr>
-            <td><a href="/return?orderid=<%= order.number %>">Vrácení</a></td>
+            <td>
+                <% if (order.returnId) { %>
+                    <a href="/return-info?id=<%= order.returnId %>&amp;item=<%= encodeURIComponent(searchItem) %>">Info</a>
+                <% } else { %>
+                    <a href="/return?orderid=<%= order.number %>">Vrácení</a>
+                <% } %>
+            </td>
             <td><%= order.date %></td>
             <td><a href="/order?orderid=<%= order.number %>"><%= order.number %></a></td>
             <td><%= order.status %></td>

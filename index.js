@@ -192,9 +192,16 @@ app.get("/ean", (req, res)=> {
   dataSource.getEan(req.query.id).then(salesData => res.render('ean', salesData))
 })
 
+app.get("/return-info", (req, res, next) => {
+  dataSource.getReturn(req.query.id).then(ret => {
+    if (!ret) return res.status(404).send('Vratka nenalezena')
+    res.render('order', { ...ret, isReturn: true, searchItem: req.query.item })
+  }).catch(next)
+})
+
 app.get("/return", (req, res)=> {
   if (req.query.item !== undefined ) {
-    dataSource.getOrdersByItem(req.query.item).then( orders => res.render('ret_input',orders))
+    dataSource.getOrdersByItem(req.query.item).then( orders => res.render('ret_input', { ...orders, searchItem: req.query.item }))
   } else { 
     req.query.orderid && !isNaN(parseInt(req.query.orderid)) ?
       dataSource.getOrder(req.query.orderid).then(orderData => res.render('ret_form', orderData)) :

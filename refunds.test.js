@@ -140,3 +140,41 @@ test('only admins in Ready see download and payment controls', async () => {
     expect(await buttons(false, false)).toEqual([])
     expect(await buttons(false, true)).toEqual([])
 })
+
+test('movement links each return to its own detail and keeps the order action', async () => {
+    const number = '123'
+    const returnId = '0123456789abcdef01234567'
+    const html = await ejs.renderFile('views/ret_input.ejs', {
+        searchItem: 'ABC 1*40',
+        orders: [{ number, returnId, status: 'Vratka' }, { number }]
+    })
+    expect(html).toContain('/return-info?id=' + returnId + '&amp;item=ABC%201*40">Info</a>')
+    expect(html.match(/>Vrácení</g)).toHaveLength(1)
+})
+
+test('return detail shows return save dates independently of original sale dates', async () => {
+    const item = { productId: 'ABC', size: '40', date: '2026-01-01', count: -1 }
+    const data = {
+        order: '123', date: '2026-02-01', delivery: 0, payment: 0, totalSum: -300,
+        items: [{ ...item, saved: true, saveDate: '2026-02-03' }, { ...item, saved: false },
+            { ...item, saved: true }]
+    }
+    const html = await ejs.renderFile('views/order.ejs', { ...data, isReturn: true })
+    expect(html).toContain('2026-02-03')
+    expect(html).toContain('Neuloženo')
+    expect(html).toContain('Datum neznámé')
+    expect(html).not.toContain(item.date)
+    expect(html).not.toContain('>Vratka</a>')
+    const order = await ejs.renderFile('views/order.ejs', { ...data, id: 123, number: '456' })
+    expect(order).toContain('href="/return?orderid=456">Vratka</a>')
+    expect(order).toContain(item.date)
+    expect(order).not.toContain('2026-02-03')
+})
+
+test('returns list links separate returns for the same order', async () => {
+    const returns = ['a', 'b'].map(c => ({ _id: c.repeat(24), order: '123', date: '2026-03-01' }))
+    const html = await ejs.renderFile('views/returns.ejs', { returns, isAdmin: false })
+    expect(html.match(/href="\/order\?orderid=123">123<\/a>/g)).toHaveLength(2)
+    expect(html).not.toContain('onclick=')
+    for (const ret of returns) expect(html).toContain(`<a href="/return-info?id=${ret._id}">${ret.date}</a>`)
+})

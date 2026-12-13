@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Objednávky Primigistore.cz</title>
+    <title><%= locals.isReturn ? "Vratka" : "Objednávky" %> Primigistore.cz</title>
     <link rel="stylesheet" href="/public/default.css">
     <style>
         @media 
@@ -55,7 +55,11 @@
     </style>
 </head>
 <body>
-    <h4 style="font-size: 1.5em;">Objednávka <%= id %></h4>
+    <% if (locals.isReturn) { %>
+        <h4 style="font-size: 1.5em;">Vratka ze dne <%= date %> k objednávce <a href="/order?orderid=<%= order %>"><%= order %></a></h4>
+    <% } else { %>
+        <h4 style="font-size: 1.5em;">Objednávka <%= id %></h4>
+    <% } %>
     <table>
         <thead>
             <tr>
@@ -79,13 +83,29 @@
                     <td style="font-size: 1.5em;"><%= item.price + ' Kč' %></td>
                     <td style="font-size: 1.5em;"><%= item.count %></td>
                     <td style="font-size: 1.5em;"><%= item.storeID %></td>
-                    <td><%= item.date %></td>
+                    <td><%= locals.isReturn ? (item.saveDate || (item.saved ? 'Datum neznámé' : 'Neuloženo')) : item.date %></td>
                 </tr>
             <% }) %>
         </tbody>
     </table>
     <p style="font-size: 1.5em;">Doprava: <%= delivery %></p>
     <p style="font-size: 1.5em;">Platba: <%= payment %></p>
-    <p><a class="button button1" href="/">Zpátky</a></p>
+    <% if (locals.isReturn) { %>
+        <p style="font-size: 1.5em;">Celkem: <%= totalSum %> Kč</p>
+        <p><a class="button button1" href="<%= locals.searchItem ? '/return?item=' + encodeURIComponent(searchItem) : '/returns' %>">Zpátky</a></p>
+    <% } else { %>
+        <p>
+            <a id="order-back" class="button button1" href="/">Zpátky</a>
+            <a class="button button1" href="/return?orderid=<%= encodeURIComponent(number) %>">Vratka</a>
+        </p>
+        <script>
+            if (document.referrer) {
+                const source = new URL(document.referrer)
+                if (source.origin === location.origin && source.href !== location.href) {
+                    document.getElementById('order-back').href = source.href
+                }
+            }
+        </script>
+    <% } %>
 </body>
 </html>

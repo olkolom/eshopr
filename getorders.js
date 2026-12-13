@@ -392,6 +392,7 @@ async function getOrdersData(eshopUri) {
                             action: 'n',
                             sale: true,
                             ret: true,
+                            returnId: ret._id.toString(),
                             index: productIndex,
                             pic: item.productId.split(" ").join("-"),
                         })
@@ -684,8 +685,9 @@ async function saveSale(items, storeID, activeUser) {
         for (let i=0; i<returnsIndexes.length; i++) {
             let item = items[returnsIndexes[i]]
             await returnsCollection.updateOne({
-                    order: item.orderNumber, 
-                    items: {$elemMatch: { productId: item.productId, size: item.size }}},
+                    ...(item.returnId ? { _id: new ObjectId(item.returnId) } : {}),
+                    order: item.orderNumber,
+                    items: {$elemMatch: { productId: item.productId, size: item.size, saved: false }}},
                 { 
                     $set: { "items.$.saved" : true, "items.$.saveDate": date }})
         }
@@ -811,6 +813,13 @@ async function getEan(id) {
     return { salesData }
 }; 
 
+async function getReturn(id) {
+    if (typeof id !== 'string' || !/^[a-f0-9]{24}$/i.test(id)) return null
+    return returnsCollection.findOne({ _id: new ObjectId(id) }, {
+        projection: { order: 1, date: 1, items: 1, delivery: 1, payment: 1, totalSum: 1 }
+    })
+}
+
 async function getOrdersByItem (item) {
     let orders = []
     try {
@@ -869,6 +878,20 @@ async function getOrdersByItem (item) {
                     status: status
                   })
             })
+            const byNumber = new Map(orders.map(order => [order.number, order]))
+            const returns = returnsCollection.find({
+                items: { $elemMatch: { productId: variant.model, size: variant.size } }
+            }, { projection: { order: 1, date: 1 } })
+            await returns.forEach(ret => {
+                orders.push({
+                    ...byNumber.get(ret.order),
+                    number: ret.order,
+                    date: ret.date,
+                    status: 'Vratka',
+                    returnId: ret._id.toString()
+                })
+            })
+            orders.sort((a, b) => b.date.localeCompare(a.date))
         }
     } catch(err) {
         console.log('Get orders data error:' + err.message)
@@ -906,7 +929,7 @@ function init (mongoUri) {
         glsPoints = mongoClient.db('gls').collection('points');
     })
     return {
-        getOrdersData, saveSale, saveReturn, getReturns, getSales, getOrdersByItem, getOrder, getItem, getEan,
+        getOrdersData, saveSale, saveReturn, getReturns, getSales, getOrdersByItem, getReturn, getOrder, getItem, getEan,
     }
 }
 
