@@ -1,4 +1,4 @@
-const { eligibleForRefund, buildReturn } = require('./refunds')
+const { eligibleForRefund, insertReturn, findReturnedItems, editValues } = require('./refunds')
 const { MongoClient, ObjectId } = require('mongodb')
 
 const actionArts = [];
@@ -73,6 +73,18 @@ function slovakOrderMarker(order) {
     const { zip = '', phone = '' } = order.customer.delivery_information
     if (['0', '8', '9'].includes(zip?.[0]) || phone?.slice(-9, -8) === '9') return '?'
     return ''
+}
+
+function appendReturnProducts(productList, ret, index) {
+    for (const item of ret.items) {
+        if (item.saved) continue
+        productList.push({
+            ...item, action: 'n', sale: true, ret: true,
+            returnId: ret._id.toString(), index: index++,
+            pic: item.productId.split(" ").join("-")
+        })
+    }
+    return index
 }
 
 async function getOrdersData(eshopUri) {
@@ -383,22 +395,9 @@ async function getOrdersData(eshopUri) {
             })
 
             //add returns to productList
-            const returns = returnsCollection.find({'items.saved': false})
+            const returns = returnsCollection.find({'items.saved': false, inTransit: { $ne: true }})
             await returns.forEach(ret => {
-                ret.items.forEach(item => {
-                    if (!item.saved) {
-                        productList.push({
-                            ...item,
-                            action: 'n',
-                            sale: true,
-                            ret: true,
-                            returnId: ret._id.toString(),
-                            index: productIndex,
-                            pic: item.productId.split(" ").join("-"),
-                        })
-                        productIndex++
-                    }
-                })
+                productIndex = appendReturnProducts(productList, ret, productIndex)
             })
 
             //orders status return
@@ -548,20 +547,28 @@ async function getOrder(orderID) {
     return orderData
 } 
 
-async function saveReturn(data, skOrder) {
-    const newReturn = buildReturn(data, skOrder)
-    try {
-        await returnsCollection.insertOne(newReturn)
-    } catch(err) {
-        console.log('Save return data error:' + err.message)
-    };
-    return newReturn;
-};
+async function getReturnForm(order, editId) {
+    let record
+    if (editId !== undefined) {
+        if (!/^[a-f0-9]{24}$/i.test(editId)) return null
+        record = await returnsCollection.findOne({ _id: new ObjectId(editId), inTransit: true })
+        if (!record) return null
+        order = record.order
+    }
+    const data = await getOrder(order)
+    const returnedItems = await findReturnedItems(returnsCollection, order, data.items, record?._id)
+    const editing = record && editValues(record, data.items)
+    return { ...data, returnedItems, editing }
+}
+
+function saveReturn(data, skOrder, editing) {
+    return insertReturn(returnsCollection, data, skOrder, editing)
+}
 
 async function getReturns(command) {
     const returns = []
     try {
-        const query = await returnsCollection.find().limit(100).sort({date: -1}).toArray()
+        const query = await returnsCollection.find({ inTransit: { $ne: true } }).limit(100).sort({date: -1}).toArray()
         for (const curReturn of query) {
           let invoice, vs
           vs = curReturn.dobropis
@@ -813,10 +820,44 @@ async function getEan(id) {
     return { salesData }
 }; 
 
+function getReturnByParcel(zasilkovnaNumber) {
+    return returnsCollection.findOne({ zasilkovnaNumber }, { projection: { _id: 1 } })
+}
+
+function getTransitReturns() {
+    return returnsCollection.find({ inTransit: true }, {
+        projection: { revision: 1, inTransit: 1, date: 1, order: 1, totalCount: 1, zasilkovna: 1, zasilkovnaNumber: 1, account: 1,
+            refundMethod: 1, withoutForm: 1, bank: 1, comment: 1 }
+    }).sort({ date: -1, _id: -1 }).toArray()
+}
+
+async function receiveTransitReturn(id, revision, productList) {
+    if (!/^[a-f0-9]{24}$/i.test(id) || !Number.isSafeInteger(revision) || revision < 0) return false
+    const ret = await returnsCollection.findOneAndUpdate({
+        _id: new ObjectId(id), inTransit: true, revision: revision || { $in: [null, 0] }
+    }, { $set: { inTransit: false } }, {
+        projection: { items: 1 }, returnDocument: 'after', includeResultMetadata: false
+    })
+    if (!ret) return false
+    const nextIndex = productList.reduce((next, item) => Math.max(next, item.index + 1), 0)
+    appendReturnProducts(productList, ret, nextIndex)
+    return true
+}
+
+async function deleteTransitReturn(id) {
+    if (!/^[a-f0-9]{24}$/i.test(id)) return false
+    const result = await returnsCollection.deleteOne({ _id: new ObjectId(id), inTransit: true })
+    return result.deletedCount === 1
+}
+
 async function getReturn(id) {
     if (typeof id !== 'string' || !/^[a-f0-9]{24}$/i.test(id)) return null
     return returnsCollection.findOne({ _id: new ObjectId(id) }, {
-        projection: { order: 1, date: 1, items: 1, delivery: 1, payment: 1, totalSum: 1 }
+        projection: {
+            revision: 1, inTransit: 1, order: 1, date: 1, items: 1, delivery: 1, payment: 1, totalSum: 1,
+            refundMethod: 1, account: 1, bank: 1, withoutForm: 1, datePay: 1, comment: 1,
+            zasilkovna: 1, zasilkovnaNumber: 1, faktura: 1, dobropis: 1
+        }
     })
 }
 
@@ -929,7 +970,7 @@ function init (mongoUri) {
         glsPoints = mongoClient.db('gls').collection('points');
     })
     return {
-        getOrdersData, saveSale, saveReturn, getReturns, getSales, getOrdersByItem, getReturn, getOrder, getItem, getEan,
+        getOrdersData, saveSale, saveReturn, getReturnForm, getReturns, getReturnByParcel, getTransitReturns, receiveTransitReturn, deleteTransitReturn, getSales, getOrdersByItem, getReturn, getOrder, getItem, getEan,
     }
 }
 

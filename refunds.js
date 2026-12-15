@@ -1,12 +1,34 @@
 const { parseRefundAccount } = require('./public/refund-account')
 
+const { normalizeParcelNumber, parcelNumberError } = require('./public/parcel-number')
+
+const labels = { cancel: 'Storno', unclaimed: 'Nepřevzatá zásilka', voucher: 'Poukaz' }
+
+function editValues(record, items) {
+    const selected = new Set(record.items.map(returnKey))
+    let method = record.refundMethod
+    let comment = record.comment || ''
+    for (const [key, label] of Object.entries(labels)) {
+        if ((method === key || !method) && (comment === label || comment.startsWith(label + ': '))) {
+            method = key
+            comment = comment.slice(label.length).replace(/^: /, '')
+            break
+        }
+    }
+    return {
+        ...record, comment, method: method || (record.account ? 'bank' : 'card'),
+        acc: record.bank ? record.account + '/' + record.bank : record.account,
+        selected: new Set(items.filter(item => selected.has(returnKey(item))))
+    }
+}
+
 function readRefund(query) {
     const method = query.refundMethod
     const comment = typeof query.comment === 'string' ? query.comment.trim() : ''
-    if (method === 'cancel' || method === 'unclaimed') {
-        const label = method === 'cancel' ? 'Storno' : 'Nepřevzatá zásilka'
+    if (typeof method === 'string' && Object.hasOwn(labels, method)) {
+        const label = labels[method]
         return {
-            refundMethod: '', account: '', bank: '', withoutForm: false, zasilkovna: false,
+            refundMethod: method === 'voucher' ? method : '', account: '', bank: '', withoutForm: false, zasilkovna: false,
             comment: comment ? label + ': ' + comment : label
         }
     }
@@ -22,7 +44,13 @@ function readRefund(query) {
     if (useAccount && !input && !comment) return { error: 'Není číslo účtu' }
     const details = input ? parseRefundAccount(input) : { account: '', bank: '' }
     if (!details) return { error: 'Zadejte platné číslo účtu ve tvaru 2000145399/0800 nebo platný IBAN.' }
-    return { refundMethod, withoutForm, zasilkovna, ...details, comment }
+    const refund = { refundMethod, withoutForm, zasilkovna, ...details, comment }
+    if (zasilkovna && query.zasilkovnaNumber !== undefined) {
+        const number = normalizeParcelNumber(query.zasilkovnaNumber)
+        if (number === null) return { error: parcelNumberError }
+        if (number) refund.zasilkovnaNumber = number
+    }
+    return refund
 }
 
 function eligibleForRefund(item, command) {
@@ -51,7 +79,8 @@ function buildReturn(data, skOrder) {
         datePay: '',
         items: [],
     };
-    data.items.forEach(item => {
+    data.items.forEach(source => {
+        const item = { ...source }
         let itemCount = item.count;
         item.price = Math.round(item.price * -1 / item.count);
         item.storePrice *= -1;
@@ -69,7 +98,65 @@ function buildReturn(data, skOrder) {
     if (data.zasilkovna) {
         newReturn.totalSum = Math.min(0, newReturn.totalSum + (skOrder ? 99 : 80))
     }
+    if (data.refundMethod === 'voucher') newReturn.totalSum = 0
     return newReturn
 }
 
-module.exports = { readRefund, eligibleForRefund, buildReturn }
+function returnKey(item) {
+    return JSON.stringify([String(item.productId), String(item.size ?? '')])
+}
+
+async function findReturnedItems(collection, order, items, excludeId) {
+    const filter = excludeId ? { order, _id: { $ne: excludeId } } : { order }
+    const previous = await collection.find(filter, {
+        projection: { 'items.productId': 1, 'items.size': 1 }
+    }).toArray()
+    const returned = new Set(previous.flatMap(ret => ret.items.map(returnKey)))
+    return items.filter(item => returned.has(returnKey(item)))
+}
+
+async function insertReturn(collection, data, skOrder, editing) {
+    // Protect concurrent inserts without requiring older returns to be migrated.
+    await collection.createIndex({ order: 1, returnKeys: 1 }, {
+        unique: true, partialFilterExpression: { returnKeys: { $exists: true } }
+    })
+    if (data.zasilkovnaNumber) {
+        const filter = { zasilkovnaNumber: data.zasilkovnaNumber }
+        if (editing) filter._id = { $ne: editing._id }
+        if (await collection.findOne(filter, { projection: { _id: 1 } })) return { duplicateParcel: true }
+        await collection.createIndex({ zasilkovnaNumber: 1 }, {
+            unique: true, partialFilterExpression: { zasilkovnaNumber: { $gt: '' } }
+        })
+    }
+    const findConflicts = () => findReturnedItems(collection, data.order, data.items, editing?._id)
+    const conflicts = await findConflicts()
+    if (conflicts.length) return { conflicts }
+
+    const record = buildReturn(data, skOrder)
+    record.returnKeys = data.items.map(returnKey)
+    try {
+        if (editing) {
+            record.date = editing.date
+            record.inTransit = true
+            const update = { $set: record, $inc: { revision: 1 } }
+            if (!record.zasilkovnaNumber) update.$unset = { zasilkovnaNumber: '' }
+            const result = await collection.updateOne({
+                _id: editing._id, order: data.order, inTransit: true,
+                revision: editing.revision ?? null
+            }, update)
+            if (!result.matchedCount) return { stale: true }
+        } else {
+            await collection.insertOne(record)
+        }
+    } catch (error) {
+        if (error.code === 11000) {
+            if (error.keyPattern?.zasilkovnaNumber) return { duplicateParcel: true }
+            const conflicts = await findConflicts()
+            if (conflicts.length) return { conflicts }
+        }
+        throw error
+    }
+    return { record }
+}
+
+module.exports = { readRefund, eligibleForRefund, buildReturn, insertReturn, findReturnedItems, editValues }

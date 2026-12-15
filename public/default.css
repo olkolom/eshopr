@@ -101,3 +101,27 @@ tr:hover {
   max-width: 1000px;
   min-width: 500px;
 }
+.return-details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.5rem 1rem;
+}
+
+.return-details dt {
+  font-weight: bold;
+}
+
+.return-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.return-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.receive-return {
+  display: inline-block;
+  margin: 0;
+}

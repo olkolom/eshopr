@@ -1,3 +1,5 @@
+const { randomUUID } = require('node:crypto')
+const { isParcelNumber } = require('./public/parcel-number')
 const { readRefund } = require('./refunds')
 const { google } = require('googleapis')
 const express = require('express')
@@ -195,41 +197,144 @@ app.get("/ean", (req, res)=> {
 app.get("/return-info", (req, res, next) => {
   dataSource.getReturn(req.query.id).then(ret => {
     if (!ret) return res.status(404).send('Vratka nenalezena')
-    res.render('order', { ...ret, isReturn: true, searchItem: req.query.item })
+    if (ret.inTransit) req.session.receiveToken ??= randomUUID()
+    res.render('order', { ...ret, isReturn: true, searchItem: req.query.item, receiveToken: req.session.receiveToken })
   }).catch(next)
 })
 
-app.get("/return", (req, res)=> {
-  if (req.query.item !== undefined ) {
-    dataSource.getOrdersByItem(req.query.item).then( orders => res.render('ret_input', { ...orders, searchItem: req.query.item }))
-  } else { 
-    req.query.orderid && !isNaN(parseInt(req.query.orderid)) ?
-      dataSource.getOrder(req.query.orderid).then(orderData => res.render('ret_form', orderData)) :
-      res.render('ret_input', { orders : [] });
+app.get('/return/check-parcel', async (req, res, next) => {
+  const { number, editId } = req.query
+  if (!isParcelNumber(number)) return res.sendStatus(400)
+  try {
+    const match = await dataSource.getReturnByParcel(number)
+    res.set('Cache-Control', 'no-store').json({ duplicate: !!match && String(match._id) !== editId })
+  } catch (error) {
+    next(error)
   }
 })
 
-app.get("/retsave", (req, res)=> {
-  if (req.query.order === undefined ) {return res.redirect('/return')}
-  dataSource.getOrder(req.query.order)
-  .then(orderData => {
-    const unclaimed = req.query.refundMethod === 'unclaimed'
-    const indices = unclaimed ? orderData.items.map((_, i) => String(i)) : [req.query.item].flat()
-    if (!indices.length || indices.some(i => typeof i !== 'string' || !/^(0|[1-9]\d*)$/.test(i) || !orderData.items[i])) {
-      return res.status(400).render('ret_form', { ...orderData, goodsError: true })
+app.get("/return", async (req, res, next) => {
+  try {
+    const { item, orderid } = req.query
+    if (item === undefined && orderid && !isNaN(parseInt(orderid))) {
+      return res.render('ret_form', await dataSource.getReturnForm(orderid))
     }
-    const refund = readRefund(req.query)
-    if (refund.error) return res.status(400).send(refund.error)
-    const items = [...new Set(indices)].map(i => orderData.items[i])
-    return dataSource.saveReturn({
-      order: req.query.order,
-      ...refund,
-      delivery: unclaimed ? orderData.deliveryPrice : req.query.delivery,
-      payment: unclaimed ? orderData.paymentPrice : req.query.payment,
-      items,
-    }, orderData.skOrder).then(() => res.redirect("/returns"))
-  })
+    if (isParcelNumber(item)) {
+      const match = await dataSource.getReturnByParcel(item)
+      if (match) return res.redirect('/return-info?id=' + match._id)
+      return res.render('ret_input', { orders: [], searchItem: item, parcelSearch: true })
+    }
+    const isAdmin = config.adminUsers.includes(req.session.user)
+    if (isAdmin) req.session.deleteReturnToken ??= randomUUID()
+    const [movement, transitReturns] = await Promise.all([
+      item === undefined ? { orders: [] } : dataSource.getOrdersByItem(item),
+      dataSource.getTransitReturns()
+    ])
+    res.render('ret_input', {
+      ...movement, searchItem: item, isAdmin, transitReturns,
+      deleteReturnToken: req.session.deleteReturnToken
+    })
+  } catch (error) {
+    next(error)
+  }
 })
+
+app.post('/return/:id/receive', express.urlencoded({ extended: false }), async (req, res, next) => {
+  if (!req.session.receiveToken || req.body?.token !== req.session.receiveToken) {
+    return res.status(403).send('Nepovolený přístup')
+  }
+  try {
+    const received = await dataSource.receiveTransitReturn(
+      req.params.id, Number(req.body.revision), req.session.data.productList
+    )
+    if (!received) return res.status(409).send('Vratka se změnila nebo už není na cestě. Otevřete ji prosím znovu.')
+    res.redirect(303, '/returns')
+  } catch (error) {
+    next(error)
+  }
+})
+
+app.post('/return/:id/delete', express.urlencoded({ extended: false }), async (req, res, next) => {
+  if (!config.adminUsers.includes(req.session.user) || !req.session.deleteReturnToken ||
+      req.body?.token !== req.session.deleteReturnToken) {
+    return res.status(403).send('Nepovolený přístup')
+  }
+  try {
+    const deleted = await dataSource.deleteTransitReturn(req.params.id)
+    if (!deleted) return res.status(404).send('Vratka na cestě nenalezena')
+    res.redirect(303, '/return')
+  } catch (error) {
+    next(error)
+  }
+})
+
+app.get('/return/:id/edit', async (req, res, next) => {
+  try {
+    const data = await dataSource.getReturnForm(undefined, req.params.id)
+    if (!data) return res.status(404).send('Vratka na cestě nenalezena')
+    req.session.editReturnToken ??= randomUUID()
+    res.render('ret_form', { ...data, editToken: req.session.editReturnToken })
+  } catch (error) {
+    next(error)
+  }
+})
+
+app.get('/retsave', saveReturnForm)
+app.post('/return/:id/edit', express.urlencoded({ extended: false }), saveReturnForm)
+
+async function saveReturnForm(req, res, next) {
+  const editId = req.params.id
+  const input = editId ? req.body : req.query
+  if (editId && (!req.session.editReturnToken || input?.token !== req.session.editReturnToken)) {
+    return res.status(403).send('Nepovolený přístup')
+  }
+  if (!editId && typeof input.order !== 'string') return res.redirect('/return')
+  try {
+    const data = await dataSource.getReturnForm(input.order, editId)
+    if (!data) return res.status(404).send('Vratka na cestě nenalezena')
+    const { editing, items, returnedItems } = data
+    const stale = () => res.status(409).send('Vratka se změnila. Otevřete ji prosím znovu.')
+    if (editing && input.revision !== String(editing.revision ?? 0)) return stale()
+    const unclaimed = input.refundMethod === 'unclaimed'
+    const indices = unclaimed
+      ? items.flatMap((item, i) => returnedItems.includes(item) ? [] : [String(i)])
+      : [input.item].flat()
+    const form = { ...data, editToken: req.session.editReturnToken }
+    if (!indices.length || indices.some(i => typeof i !== 'string' || !/^(0|[1-9]\d*)$/.test(i) || !items[i])) {
+      return res.status(400).render('ret_form', { ...form, goodsError: true })
+    }
+    const refund = readRefund(input)
+    if (refund.error) return res.status(400).send(refund.error)
+    const result = await dataSource.saveReturn({
+      order: editing ? editing.order : input.order,
+      ...refund,
+      inTransit: !!editing || input.inTransit === 'true',
+      delivery: unclaimed || input.delivery ? data.deliveryPrice : 0,
+      payment: unclaimed || input.payment ? data.paymentPrice : 0,
+      items: [...new Set(indices)].map(i => items[i])
+    }, data.skOrder, editing)
+    if (result.duplicateParcel) {
+      return res.status(409).render('ret_form', {
+        ...form, duplicateParcel: true,
+        draft: {
+          ...refund, method: refund.refundMethod, acc: input.acc,
+          delivery: input.delivery, payment: input.payment,
+          selected: new Set(indices.map(i => items[i]))
+        }
+      })
+    }
+    if (result.stale) return stale()
+    if (result.conflicts) {
+      return res.status(409).render('ret_form', {
+        ...form, conflicts: result.conflicts, returnedItems: [...returnedItems, ...result.conflicts]
+      })
+    }
+    if (editing) return res.redirect(303, '/return-info?id=' + editing._id)
+    res.redirect(result.record.inTransit ? '/return' : '/returns')
+  } catch (error) {
+    next(error)
+  }
+}
 
 app.get("/returns", (req, res)=> {
   const isAdmin = config.adminUsers.includes(req.session.user)

@@ -1,0 +1,45 @@
+<table>
+    <tr>
+        <th>Datum</th>
+        <th>Objednávka</th>
+        <% if (!parcelTable) { %><th>Faktura</th><% } %>
+        <th>Ks</th>
+        <% if (!parcelTable) { %><th>Částka</th><% } %>
+        <th>Z</th>
+        <% if (parcelTable) { %><th>Číslo</th><% } %>
+        <% if (!parcelTable) { %><th>Vraceno</th><% } %>
+        <th>Účet</th>
+        <% if (!parcelTable) { %><th>VS</th><% } %>
+        <th>Pozn</th>
+        <% if (locals.canDelete) { %><th>Smazat</th><% } %>
+    </tr>
+    <% returns.forEach(item => {
+        let account = item.account || ''
+        if (item.refundMethod === 'card') account = 'Karta'
+        else if (item.refundMethod === 'bank' && item.withoutForm && !account) account = 'Bez formuláře'
+        else if (item.bank) account += '/' + item.bank
+    %>
+        <tr>
+            <td><a href="/return-info?id=<%= item._id %>"><%= item.date %></a></td>
+            <td><a href="/order?orderid=<%= encodeURIComponent(item.order) %>"><%= item.order %></a></td>
+            <% if (!parcelTable) { %><td><%= item.invoice %></td><% } %>
+            <td><%= item.totalCount%></td>
+            <% if (!parcelTable) { %><td><%= item.totalSum%></td><% } %>
+            <td><%= item.zasilkovna ? 'Z' : '' %></td>
+            <% if (parcelTable) { %><td><%= String(item.zasilkovnaNumber || '').replace(/^Z(\d{3})(\d{4})(\d{3})$/, 'Z $1 $2 $3') %></td><% } %>
+            <% if (!parcelTable) { %><td><%= item.datePay%></td><% } %>
+            <td><%= account %></td>
+            <% if (!parcelTable) { %><td><%= item.vs%></td><% } %>
+            <td><%= item.comment%></td>
+            <% if (locals.canDelete) { %>
+                <td>
+                    <form method="post" action="/return/<%= item._id %>/delete" data-order="<%= item.order %>"
+                          onsubmit="return confirm('Opravdu smazat vratku na cestě k objednávce ' + this.dataset.order + '?')">
+                        <input type="hidden" name="token" value="<%= deleteReturnToken %>">
+                        <button type="submit" title="Smazat vratku" aria-label="Smazat vratku k objednávce <%= item.order %>">🗑️</button>
+                    </form>
+                </td>
+            <% } %>
+        </tr>
+    <% }) %>
+</table>

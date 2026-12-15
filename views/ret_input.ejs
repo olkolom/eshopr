@@ -12,14 +12,15 @@
     </script>
     <h2>Pohyb zboží</h2>
     <form method="GET" action="return">
-        <label for="pname">Artikl: </label>
-        <input type="text" id="pname" name="item">
+        <label for="pname">Artikl/zásilka: </label>
+        <input type="text" id="pname" name="item" value="<%= locals.parcelSearch ? searchItem : '' %>">
         <input type="submit" value="Hledat" class="button button2">
     </form>
     <p>
         <a href="/" class="button button1">Zpátky</a>
         <a href="/returns" class="button button1">Vratky</a>
     </p>
+    <% if (orders.length || (locals.searchItem && !locals.parcelSearch)) { %>
     <table>
         <tr>
             <th></th>
@@ -47,6 +48,13 @@
             <td><%= order.payment %></td>
         </tr>
     <% }) %>
-</table>
+    </table>
+    <% } %>
+    <% if (locals.parcelSearch) { %>
+        <p>Pro tuto zásilku nebyla nalezena žádná vratka.</p>
+    <% } else if (locals.transitReturns) { %>
+        <h2>Vratky na cestě</h2>
+        <%- include('partials/returns_table', { parcelTable: true, returns: transitReturns, canDelete: locals.isAdmin }) %>
+    <% } %>
 </body>
 </html>

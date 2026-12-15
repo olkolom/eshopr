@@ -5,8 +5,27 @@
     <link rel="stylesheet" href="/public/default.css">
 </head>
 <body>
-    <h2>Vrácení zboží. Objednávka <%= id %></h2>
+    <% const edit = locals.editing %>
+    <% const values = locals.draft || edit %>
+    <h2><%= edit ? 'Úprava vratky na cestě' : 'Vrácení zboží' %>. Objednávka <%= id %></h2>
+    <% if (locals.conflicts) { %>
+        <p role="alert">Vratka nebyla uložena. Toto zboží už je v jiné vratce:
+            <%= conflicts.map(item => [item.productId, item.size].filter(Boolean).join(' / ')).join(', ') %>.
+            Vyberte pouze ostatní zboží.
+        </p>
+    <% } %>
+    <% const returned = new Set(locals.returnedItems || []) %>
+    <% const allReturned = items.length > 0 && items.every(item => returned.has(item)) %>
+    <% if (allReturned) { %>
+        <p>Všechno zboží z této objednávky už je ve vratkách.</p>
+    <% } %>
+    <% if (edit) { %>
+    <form method="POST" action="/return/<%= edit._id %>/edit">
+        <input type="hidden" name="token" value="<%= editToken %>">
+        <input type="hidden" name="revision" value="<%= edit.revision ?? 0 %>">
+    <% } else { %>
     <form method="GET" action="retsave">
+    <% } %>
     <table>
         <thead>
             <tr>
@@ -22,7 +41,13 @@
         <tbody>
             <% items.forEach((item, index) => { %>
                 <tr>
-                    <td><input type="checkbox" id= <%= "itemSelect" + index %> name="item" value=<%= index %>></td>
+                    <td>
+                        <% if (returned.has(item)) { %>
+                            Již ve vratce
+                        <% } else { %>
+                            <input type="checkbox" id="itemSelect<%= index %>" name="item" value="<%= index %>"<%= values?.selected.has(item) ? ' checked' : '' %>>
+                        <% } %>
+                    </td>
                     <td><a href="https://media.primigistore.cz/webp/<%= item.productId %>-1.webp"><img src="https://media.primigistore.cz/webp/<%= item.productId %>-1.webp" alt="" border=3 width=100></img></a></td>
                     <td><%= item.productId %></td>
                     <td><%= item.size %></td>
@@ -32,7 +57,7 @@
                 </tr>
             <% }) %>
             <tr>
-                <td><input type="checkbox" id= "delivery" name="delivery" value=<%= deliveryPrice %>></td>
+                <td><input type="checkbox" id= "delivery" name="delivery" value=<%= deliveryPrice %><%= values?.delivery ? ' checked' : '' %>></td>
                 <td></td>
                 <td><%= delivery %></td>
                 <td></td>
@@ -41,7 +66,7 @@
                 <td></td>
             </tr>
             <tr>
-                <td><input type="checkbox" id="payment" name="payment" value=<%= paymentPrice %>></td>
+                <td><input type="checkbox" id="payment" name="payment" value=<%= paymentPrice %><%= values?.payment ? ' checked' : '' %>></td>
                 <td></td>
                 <td><%= payment %></td>
                 <td></td>
@@ -53,29 +78,45 @@
     </table>
     <p id="goodsError" role="alert" tabindex="-1" <%= locals.goodsError ? '' : 'hidden' %>>Vyberte alespoň jednu položku zboží.</p>
     <% const cardDefault = ['Platební karta', 'Platební karta online'].includes(payment?.trim()) %>
+    <% const method = values ? values.method : (cardDefault ? 'card' : 'bank') %>
     <p>
-        <label><input type="radio" name="refundMethod" value="card" <%= cardDefault ? 'checked' : '' %>> Zpět na kartu</label>
-        <label><input type="radio" name="refundMethod" value="bank" <%= cardDefault ? '' : 'checked' %>> Číslo účtu</label>
-        <label><input type="radio" name="refundMethod" value="cancel"> Storno</label>
-        <label><input type="radio" name="refundMethod" value="unclaimed"> Nepřevzatá zásilka</label>
+        <label><input type="radio" name="refundMethod" value="card" <%= method === 'card' ? 'checked' : '' %>> Zpět na kartu</label>
+        <label><input type="radio" name="refundMethod" value="bank" <%= method === 'bank' ? 'checked' : '' %>> Číslo účtu</label>
+        <label><input type="radio" name="refundMethod" value="cancel"<%= method === 'cancel' ? ' checked' : '' %>> Storno</label>
+        <label><input type="radio" name="refundMethod" value="unclaimed"<%= method === 'unclaimed' ? ' checked' : '' %>> Nepřevzatá zásilka</label>
+        <label><input type="radio" name="refundMethod" value="voucher"<%= method === 'voucher' ? ' checked' : '' %>> Poukaz</label>
     </p>
     <p id="bankFields">
         <label for="acc">Číslo účtu: </label>
-        <input type="text" id="acc" name="acc" size="38" placeholder="2000145399/0800 nebo IBAN">
+        <input type="text" id="acc" name="acc" value="<%= values?.acc %>" size="38" placeholder="2000145399/0800 nebo IBAN">
     </p>
     <p id="refundFlags">
-        <label><input type="checkbox" name="withoutForm" value="1"> Bez formuláře</label>
-        <label><input type="checkbox" name="zasilkovna" value="1"> Zásilkovna</label>
+        <label><input type="checkbox" name="withoutForm" value="1"<%= values?.withoutForm ? ' checked' : '' %>> Bez formuláře</label>
+        <label><input type="checkbox" name="zasilkovna" value="1"<%= values?.zasilkovna ? ' checked' : '' %>> Zásilkovna</label>
+        <label id="parcelNumber" hidden>Číslo zásilky
+            <input type="text" name="zasilkovnaNumber" value="<%= values?.zasilkovnaNumber %>" placeholder="Z 123 4567 890"
+                   data-edit-id="<%= edit?._id %>" aria-describedby="parcelError" disabled>
+            <span id="parcelError" role="alert"><%= locals.duplicateParcel ? 'Toto číslo zásilky už je přiřazeno k jiné vratce.' : '' %></span>
+        </label>
     </p>
     <p>
         <label for="comment">Poznámka: </label>
-        <input type="text" id="comment" name="comment">
+        <input type="text" id="comment" name="comment" value="<%= values?.comment %>">
     </p>
     <p>
-        <button class="button button1" type="submit" name="order" value=<%= number %>>Uložit</button>
+        <input type="hidden" name="order" value="<%= number %>">
+        <% if (!allReturned) { %>
+        <% if (edit) { %>
+        <button class="button button1" type="submit">Uložit změny</button>
+        <% } else { %>
+        <button class="button button1" type="submit">Uložit</button>
+        <button class="button button1" type="submit" name="inTransit" value="true">Na ceste</button>
+        <% } %>
+        <% } %>
         <a id="return-back" href="/return" class="button button1">Zpátky</a>
     </p>
     </form>
+    <script src="/public/parcel-number.js"></script>
     <script src="/public/refund-account.js"></script>
     <script type="text/javascript">
         const backLink = document.getElementById('return-back')
@@ -92,14 +133,19 @@
 
         const form = document.querySelector('form')
         const fields = form.elements
+        const checkParcel = parcelValidator(fields.zasilkovnaNumber, document.getElementById('parcelError'))
         function updateRefundFields() {
             const method = fields.refundMethod.value
-            const hideFlags = method === 'cancel' || method === 'unclaimed'
+            const hideFlags = method !== 'bank' && method !== 'card'
             document.getElementById('refundFlags').hidden = hideFlags
             for (const flag of [fields.withoutForm, fields.zasilkovna]) {
                 flag.disabled = hideFlags
                 if (hideFlags) flag.checked = false
             }
+            document.getElementById('parcelNumber').hidden = !fields.zasilkovna.checked
+            const parcel = fields.zasilkovnaNumber
+            parcel.disabled = !fields.zasilkovna.checked
+            checkParcel()
             const hideBank = method !== 'bank' || fields.withoutForm.checked
             document.getElementById('bankFields').hidden = hideBank
             fields.acc.disabled = hideBank
@@ -120,10 +166,11 @@
         const goods = Array.from(form.querySelectorAll('input[name="item"]'))
         const selectAll = document.getElementById('itemSelect')
         const goodsError = document.getElementById('goodsError')
+        const autoSelectFees = <%= edit ? 'false' : 'true' %>
         function syncGoods() {
             const count = goods.filter(item => item.checked).length
             const all = count > 0 && count === goods.length
-            if (all || selectAll.checked) {
+            if (autoSelectFees && (all || selectAll.checked)) {
                 fields.delivery.checked = fields.payment.checked = all
             }
             selectAll.checked = all
@@ -132,7 +179,7 @@
         }
         selectAll.addEventListener('change', () => {
             for (const item of goods) item.checked = selectAll.checked
-            fields.delivery.checked = fields.payment.checked = selectAll.checked
+            if (autoSelectFees) fields.delivery.checked = fields.payment.checked = selectAll.checked
             syncGoods()
         })
         for (const item of goods) item.addEventListener('change', syncGoods)
@@ -142,6 +189,7 @@
             return false
         }
         form.addEventListener('invalid', checkGoods, true)
+        bindParcelWarnings(form, fields.zasilkovnaNumber, checkParcel)
         form.addEventListener('submit', event => {
             if (!checkGoods()) {
                 event.preventDefault()
@@ -154,9 +202,9 @@
             const enteringCancel = event?.type === 'change' && fields.refundMethod.value === 'cancel'
             const unclaimed = fields.refundMethod.value === 'unclaimed'
             if (unclaimed && !previousSelection) previousSelection = rows.map(row => row.checked)
-            selectAll.disabled = unclaimed
+            selectAll.disabled = unclaimed || !goods.length
             rows.forEach((row, i) => {
-                row.disabled = unclaimed
+                row.disabled = unclaimed || !goods.length
                 if (unclaimed || enteringCancel) row.checked = true
                 else if (previousSelection) row.checked = previousSelection[i]
             })

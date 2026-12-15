@@ -92,7 +92,31 @@
     <p style="font-size: 1.5em;">Platba: <%= payment %></p>
     <% if (locals.isReturn) { %>
         <p style="font-size: 1.5em;">Celkem: <%= totalSum %> Kč</p>
-        <p><a class="button button1" href="<%= locals.searchItem ? '/return?item=' + encodeURIComponent(searchItem) : '/returns' %>">Zpátky</a></p>
+        <%
+            const methods = { card: 'Zpět na kartu', bank: 'Na účet', voucher: 'Poukaz' }
+            const method = methods[locals.refundMethod] || (locals.account ? 'Na účet' : 'Neuvedeno')
+            const parcel = String(locals.zasilkovnaNumber || '').replace(/^Z(\d{3})(\d{4})(\d{3})$/, 'Z $1 $2 $3')
+        %>
+        <dl class="return-details">
+            <dt>Stav vratky</dt><dd><%= locals.inTransit ? 'Na cestě' : 'Přijata' %></dd>
+            <dt>Zásilkovna</dt><dd><%= parcel || (locals.zasilkovna ? 'Ano' : 'Ne') %></dd>
+            <dt>Způsob vrácení</dt><dd><%= method %></dd>
+            <% if (locals.account) { %>
+                <dt>Účet</dt><dd><%= account %><%= locals.bank ? '/' + bank : '' %></dd>
+            <% } %>
+            <% if (locals.withoutForm) { %><dt>Formulář</dt><dd>Bez formuláře</dd><% } %>
+            <% if (locals.datePay) { %><dt>Vráceno dne</dt><dd><%= datePay %></dd><% } %>
+            <% if (locals.faktura) { %><dt>Faktura</dt><dd><%= faktura %></dd><% } %>
+            <% if (locals.dobropis) { %><dt>Dobropis</dt><dd><%= dobropis %></dd><% } %>
+            <% if (locals.comment) { %><dt>Poznámka</dt><dd><%= comment %></dd><% } %>
+        </dl>
+        <div class="return-actions">
+            <a class="button button1" href="<%= locals.searchItem ? '/return?item=' + encodeURIComponent(searchItem) : locals.inTransit ? '/return' : '/returns' %>">Zpátky</a>
+            <% if (locals.inTransit && locals._id) { %>
+                <a class="button button1" href="/return/<%= _id %>/edit">Upravit</a>
+                <%- include('partials/receive_return', { record: locals }) %>
+            <% } %>
+        </div>
     <% } else { %>
         <p>
             <a id="order-back" class="button button1" href="/">Zpátky</a>

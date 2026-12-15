@@ -20,37 +20,5 @@
         <a href="/abo" class="button button1">Ready</a>
     <% } %>
 </p>
-<table>
-    <tr>
-        <th>Datum</th>
-        <th>Objednávka</th>
-        <th>Faktura</th>
-        <th>Ks</th>
-        <th>Částka</th>
-        <th>Z</th>
-        <th>Vraceno</th>
-        <th>Účet</th>
-        <th>VS</th>
-        <th>Pozn</th>
-    </tr>
-    <% returns.forEach(item => {
-        let account = item.account || ''
-        if (item.refundMethod === 'card') account = 'Karta'
-        else if (item.refundMethod === 'bank' && item.withoutForm && !account) account = 'Bez formuláře'
-        else if (item.bank) account += '/' + item.bank
-    %>
-        <tr>
-            <td><a href="/return-info?id=<%= item._id %>"><%= item.date %></a></td>
-            <td><a href="/order?orderid=<%= encodeURIComponent(item.order) %>"><%= item.order %></a></td>
-            <td><%= item.invoice %></td>
-            <td><%= item.totalCount%></td>
-            <td><%= item.totalSum%></td>
-            <td><%= item.zasilkovna ? 'Z' : '' %></td>
-            <td><%= item.datePay%></td>
-            <td><%= account %></td>
-            <td><%= item.vs%></td>
-            <td><%= item.comment%></td>
-        </tr>
-    <% }) %>
-</table>
+<%- include('partials/returns_table', { parcelTable: false }) %>
 <%- include('partials/footer') %>

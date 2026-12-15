@@ -1,0 +1,6 @@
+<form class="receive-return" method="post" action="/return/<%= record._id %>/receive" data-order="<%= record.order %>"
+      onsubmit="return confirm('Potvrzujete přijetí zboží z vratky k objednávce ' + this.dataset.order + '?')">
+    <input type="hidden" name="token" value="<%= locals.receiveToken %>">
+    <input type="hidden" name="revision" value="<%= record.revision ?? 0 %>">
+    <button class="button button1" type="submit">Uložit</button>
+</form>
