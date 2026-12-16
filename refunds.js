@@ -64,6 +64,10 @@ function eligibleForRefund(item, command) {
     return item.refundMethod === 'bank' && completeBank && (command === 'abo' || command === 'paid')
 }
 
+function deductPostage(sum, skOrder) {
+    return Math.min(0, sum + (skOrder ? 99 : 80))
+}
+
 function buildReturn(data, skOrder) {
     const delivery = !data.delivery ? 0 : data.delivery * -1;
     const payment = !data.payment ? 0 : data.payment * -1;
@@ -96,7 +100,7 @@ function buildReturn(data, skOrder) {
     });
     // Refunds are negative. Deduct postage once without creating a charge.
     if (data.zasilkovna) {
-        newReturn.totalSum = Math.min(0, newReturn.totalSum + (skOrder ? 99 : 80))
+        newReturn.totalSum = deductPostage(newReturn.totalSum, skOrder)
     }
     if (data.refundMethod === 'voucher') newReturn.totalSum = 0
     return newReturn
@@ -115,6 +119,12 @@ async function findReturnedItems(collection, order, items, excludeId) {
     return items.filter(item => returned.has(returnKey(item)))
 }
 
+async function ensureParcelIndex(collection) {
+    await collection.createIndex({ zasilkovnaNumber: 1 }, {
+        unique: true, partialFilterExpression: { zasilkovnaNumber: { $gt: '' } }
+    })
+}
+
 async function insertReturn(collection, data, skOrder, editing) {
     // Protect concurrent inserts without requiring older returns to be migrated.
     await collection.createIndex({ order: 1, returnKeys: 1 }, {
@@ -124,9 +134,7 @@ async function insertReturn(collection, data, skOrder, editing) {
         const filter = { zasilkovnaNumber: data.zasilkovnaNumber }
         if (editing) filter._id = { $ne: editing._id }
         if (await collection.findOne(filter, { projection: { _id: 1 } })) return { duplicateParcel: true }
-        await collection.createIndex({ zasilkovnaNumber: 1 }, {
-            unique: true, partialFilterExpression: { zasilkovnaNumber: { $gt: '' } }
-        })
+        await ensureParcelIndex(collection)
     }
     const findConflicts = () => findReturnedItems(collection, data.order, data.items, editing?._id)
     const conflicts = await findConflicts()
@@ -159,4 +167,4 @@ async function insertReturn(collection, data, skOrder, editing) {
     return { record }
 }
 
-module.exports = { readRefund, eligibleForRefund, buildReturn, insertReturn, findReturnedItems, editValues }
+module.exports = { deductPostage, ensureParcelIndex, returnKey, readRefund, eligibleForRefund, buildReturn, insertReturn, findReturnedItems, editValues }

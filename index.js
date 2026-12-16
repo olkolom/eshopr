@@ -305,6 +305,10 @@ async function saveReturnForm(req, res, next) {
     }
     const refund = readRefund(input)
     if (refund.error) return res.status(400).send(refund.error)
+    if (editing?.returnReference && editing.account && refund.withoutForm && refund.refundMethod === 'bank') {
+      refund.account = editing.account
+      refund.bank = editing.bank
+    }
     const result = await dataSource.saveReturn({
       order: editing ? editing.order : input.order,
       ...refund,
@@ -427,4 +431,5 @@ app.get("/abo", (req, res, next)=> {
 
 app.listen(config.port, () => {
   console.log(`App running at http://localhost:${config.port}`)
+  require("./gmail").startGmail()
 })

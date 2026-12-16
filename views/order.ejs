@@ -99,6 +99,7 @@
         %>
         <dl class="return-details">
             <dt>Stav vratky</dt><dd><%= locals.inTransit ? 'Na cestě' : 'Přijata' %></dd>
+            <% if (locals.returnReference) { %><dt>Číslo vratky</dt><dd><%= locals.returnReference %></dd><% } %>
             <dt>Zásilkovna</dt><dd><%= parcel || (locals.zasilkovna ? 'Ano' : 'Ne') %></dd>
             <dt>Způsob vrácení</dt><dd><%= method %></dd>
             <% if (locals.account) { %>

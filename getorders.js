@@ -441,10 +441,14 @@ async function getOrdersData(eshopUri) {
     return { ordersList, productList, }
 } 
 
-async function getOrder(orderID) {
+async function getOrder(orderID, db) {
+    const orders = db ? db.collection('orders') : ordersCollection
+    const inventory = db ? db.collection('variants') : inventoryCollection
+    const sales = db ? db.collection('sales') : salesCollection
     let orderData
     try {
-        const order = await ordersCollection.findOne({number: orderID})
+        const order = await orders.findOne({number: orderID})
+        if (!order) return
         orderData = {
                 skOrder: slovakOrderMarker(order),
                 id: order.id_order,
@@ -470,7 +474,7 @@ async function getOrder(orderID) {
                 count: product.count,
             })
         })
-        for (i = 0; i < items.length; i++) {
+        for (let i = 0; i < items.length; i++) {
             let product = items[i];
             let storeID = 'Nejsou';
             let storePrice = 0;
@@ -487,13 +491,13 @@ async function getOrder(orderID) {
             if (size === '18M+' || size === '24M+') { size = size.slice(0,2) + '/' };
             if (["8/9R", "6/7R", "4/5R", "10/11R", "1/3 M", "6/9 M", "12/13R", "15/16", "17/18"].includes(size)) { size = size.slice(0,3) };
             if (size[2] === '-') { size = size.slice(0,2) + '/' };
-            let stock = await inventoryCollection.findOne({
+            let stock = await inventory.findOne({
                 model: product.productId,
                 size,
             });
             if (!stock && ['79','78'].includes(product.productId.slice(0,2))) {
                 size += 'A';
-                stock = await inventoryCollection.findOne({
+                stock = await inventory.findOne({
                     model: product.productId,
                     size,
                 });
@@ -527,9 +531,9 @@ async function getOrder(orderID) {
                     }}
                 }
             };
-            let sold = await salesCollection.findOne(query);
+            let sold = await sales.findOne(query);
             if (sold !== null) {
-                soldItem = sold.items.find(e => (e.productId === product.productId && e.size === size ))
+                const soldItem = sold.items.find(e => (e.productId === product.productId && e.size === size ))
                 storeID = sold.storeID
                 storePrice = soldItem.price
                 soldDate = sold.date
@@ -542,6 +546,7 @@ async function getOrder(orderID) {
         }
         orderData.items = items
     } catch(err) {
+        if (db) throw err
         console.log('Get order data error:' + err.message)
     }
     return orderData
@@ -854,7 +859,7 @@ async function getReturn(id) {
     if (typeof id !== 'string' || !/^[a-f0-9]{24}$/i.test(id)) return null
     return returnsCollection.findOne({ _id: new ObjectId(id) }, {
         projection: {
-            revision: 1, inTransit: 1, order: 1, date: 1, items: 1, delivery: 1, payment: 1, totalSum: 1,
+            revision: 1, returnReference: 1, inTransit: 1, order: 1, date: 1, items: 1, delivery: 1, payment: 1, totalSum: 1,
             refundMethod: 1, account: 1, bank: 1, withoutForm: 1, datePay: 1, comment: 1,
             zasilkovna: 1, zasilkovnaNumber: 1, faktura: 1, dobropis: 1
         }
@@ -922,13 +927,13 @@ async function getOrdersByItem (item) {
             const byNumber = new Map(orders.map(order => [order.number, order]))
             const returns = returnsCollection.find({
                 items: { $elemMatch: { productId: variant.model, size: variant.size } }
-            }, { projection: { order: 1, date: 1 } })
+            }, { projection: { order: 1, date: 1, inTransit: 1 } })
             await returns.forEach(ret => {
                 orders.push({
                     ...byNumber.get(ret.order),
                     number: ret.order,
                     date: ret.date,
-                    status: 'Vratka',
+                    status: ret.inTransit === true ? 'Na ceste' : 'Vratka',
                     returnId: ret._id.toString()
                 })
             })
@@ -974,4 +979,4 @@ function init (mongoUri) {
     }
 }
 
-module.exports = { init, slovakOrderMarker }
+module.exports = { init, getOrder, slovakOrderMarker }
