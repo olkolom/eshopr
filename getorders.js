@@ -1,5 +1,10 @@
+const { existsSync } = require('node:fs')
+const { join } = require('node:path')
 const { eligibleForRefund, insertReturn, findReturnedItems, editValues } = require('./refunds')
 const { MongoClient, ObjectId } = require('mongodb')
+
+const actionPath = join(__dirname, 'action-prepare.js')
+const prepareAction = existsSync(actionPath) ? require(actionPath) : null
 
 const actionArts = [];
 const actionArtsOther = [];
@@ -707,38 +712,8 @@ async function saveSale(items, storeID, activeUser) {
        return saleSaved;
     };
 
-    //action prepare
-    if (['Kotva'].includes(storeID)) {
-        const moreActionItems = [];
-        items.forEach((item, index) => {
-            if (item.count > 0) {
-                let actionReducer = 0.8;
-                /*
-                if (item.productId.length > 7) {
-                //apparel
-                    const isAction = actionArts.includes(item.productId) || actionArtsOther.includes(item.productId)   
-                    if (['60'].some(prefix => item.productId.startsWith(prefix)) && isAction) {
-                        actionReducer = actionArts.includes(item.productId) ? 0.7 : 0.8
-                        //actionReducer = actionArtsOther.includes(item.productId) ? 0.8 : 1
-                    }
-                //shoes
-                } else {
-                    if (/^[2]/.test(item.productId) && storeID === 'Kotva') { 
-                        actionReducer = 0.8 //actionArts.includes(item.productId) ? 0.7 : 1 
-                    }
-                    if (/^[468]/.test(item.productId) && storeID === 'Kotva') {
-                        actionReducer = 0.5 
-                    }
-                    if (/^[2468]/.test(item.productId) && storeID === 'Outlet') { 
-                        actionReducer = 0.7
-                    }
-                }
-                */
-                items[index].storePrice = Math.round(100 * items[index].storePrice * actionReducer) / 100
-            }
-        })
-    };
-    
+    prepareAction?.({ storeID, items, actionArts, actionArtsOther, specialArts })
+
     let action = false;
     let actionItem;
     let itemsForSale = items.filter((e) => !e.isSolomio);
@@ -831,7 +806,7 @@ function getReturnByParcel(zasilkovnaNumber) {
 
 function getTransitReturns() {
     return returnsCollection.find({ inTransit: true }, {
-        projection: { revision: 1, inTransit: 1, date: 1, order: 1, totalCount: 1, zasilkovna: 1, zasilkovnaNumber: 1, account: 1,
+        projection: { revision: 1, returnReference: 1, inTransit: 1, date: 1, order: 1, totalCount: 1, zasilkovna: 1, zasilkovnaNumber: 1, account: 1,
             refundMethod: 1, withoutForm: 1, bank: 1, comment: 1 }
     }).sort({ date: -1, _id: -1 }).toArray()
 }
@@ -927,11 +902,12 @@ async function getOrdersByItem (item) {
             const byNumber = new Map(orders.map(order => [order.number, order]))
             const returns = returnsCollection.find({
                 items: { $elemMatch: { productId: variant.model, size: variant.size } }
-            }, { projection: { order: 1, date: 1, inTransit: 1 } })
+            }, { projection: { order: 1, date: 1, inTransit: 1, returnReference: 1 } })
             await returns.forEach(ret => {
                 orders.push({
                     ...byNumber.get(ret.order),
                     number: ret.order,
+                    returnReference: ret.returnReference,
                     date: ret.date,
                     status: ret.inTransit === true ? 'Na ceste' : 'Vratka',
                     returnId: ret._id.toString()

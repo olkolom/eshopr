@@ -25,7 +25,8 @@
         <tr>
             <th></th>
             <th>Datum</th>
-            <th>Číslo</th>
+            <th>Objednávka</th>
+            <th>Vratka</th>
             <th>Status</th>
             <th>Objednavatel</th>
             <th>Doprava</th>
@@ -42,6 +43,7 @@
             </td>
             <td><%= order.date %></td>
             <td><a href="/order?orderid=<%= order.number %>"><%= order.number %></a></td>
+            <td><%= order.returnReference %></td>
             <td><%= order.status %></td>
             <td><%= order.name %></td>
             <td><%= order.delivery %></td>

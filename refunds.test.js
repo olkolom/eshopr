@@ -147,8 +147,10 @@ test('movement links each return to its own detail and keeps the order action', 
     const returnId = '0123456789abcdef01234567'
     const html = await ejs.renderFile('views/ret_input.ejs', {
         searchItem: 'ABC 1*40',
-        orders: [{ number, returnId, status: 'Vratka' }, { number }]
+        orders: [{ number, returnId, returnReference: 'VR123', status: 'Vratka' }, { number }]
     })
+    expect(html).toMatch(/<th>Objednávka<\/th>\s*<th>Vratka<\/th>/)
+    expect(html).toContain('<td>VR123</td>')
     expect(html).toContain('/return-info?id=' + returnId + '&amp;item=ABC%201*40">Info</a>')
     expect(html.match(/>Vrácení</g)).toHaveLength(1)
 })
@@ -221,14 +223,15 @@ test('returns reject any overlap for the same order, including legacy and in-tra
 
 test('transit table shows only requested columns and restricts confirmed deletion to admins', async () => {
     const id = 'a'.repeat(24)
-    const transitReturns = [{ _id: id, order: '123', refundMethod: 'card', date: '2026-03-01' }]
+    const transitReturns = [{ _id: id, order: '123', returnReference: 'VR456', refundMethod: 'card', date: '2026-03-01' }]
     for (const isAdmin of [false, true]) {
         const html = await ejs.renderFile('views/ret_input.ejs', {
             orders: [], transitReturns, isAdmin, deleteReturnToken: 'test-token'
         })
         expect([...html.matchAll(/<th>(.*?)<\/th>/g)].map(match => match[1])).toEqual([
-            'Datum', 'Objednávka', 'Ks', 'Z', 'Číslo', 'Účet', 'Pozn', ...(isAdmin ? ['Smazat'] : [])
+            'Datum', 'Objednávka', 'Vratka', 'Ks', 'Z', 'Číslo', 'Účet', 'Pozn', ...(isAdmin ? ['Smazat'] : [])
         ])
+        expect(html).toContain('<td>VR456</td>')
         expect(html).toContain('Karta')
         expect(html).toContain('/return-info?id=' + id)
         expect(html.includes('method="post" action="/return/' + id + '/delete"')).toBe(isAdmin)
