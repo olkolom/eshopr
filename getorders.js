@@ -1,6 +1,6 @@
 const { existsSync } = require('node:fs')
 const { join } = require('node:path')
-const { eligibleForRefund, insertReturn, findReturnedItems, editValues } = require('./refunds')
+const { isOnlineTransfer, eligibleForRefund, insertReturn, findReturnedItems, editValues } = require('./refunds')
 const { MongoClient, ObjectId } = require('mongodb')
 
 const actionPath = join(__dirname, 'action-prepare.js')
@@ -813,9 +813,26 @@ function getTransitReturns() {
 
 async function receiveTransitReturn(id, revision, productList) {
     if (!/^[a-f0-9]{24}$/i.test(id) || !Number.isSafeInteger(revision) || revision < 0) return false
-    const ret = await returnsCollection.findOneAndUpdate({
+    const filter = {
         _id: new ObjectId(id), inTransit: true, revision: revision || { $in: [null, 0] }
-    }, { $set: { inTransit: false } }, {
+    }
+    const changes = {
+        inTransit: false,
+        gmailDate: '$date',
+        date: { $dateToString: { date: '$$NOW', format: '%Y-%m-%d', timezone: 'Europe/Prague' } }
+    }
+    // Older pending returns may still have the bank default with no account.
+    const pending = await returnsCollection.findOne(filter, {
+        projection: { order: 1, refundMethod: 1, account: 1 }
+    })
+    if (!pending) return false
+    if (pending.refundMethod === 'bank' && !pending.account) {
+        const order = await ordersCollection.findOne({ number: pending.order }, {
+            projection: { 'payment.nazev_platba': 1 }
+        })
+        if (isOnlineTransfer(order?.payment?.nazev_platba)) changes.refundMethod = 'card'
+    }
+    const ret = await returnsCollection.findOneAndUpdate(filter, [{ $set: changes }], {
         projection: { items: 1 }, returnDocument: 'after', includeResultMetadata: false
     })
     if (!ret) return false

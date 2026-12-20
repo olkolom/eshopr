@@ -303,12 +303,8 @@ async function saveReturnForm(req, res, next) {
     if (!indices.length || indices.some(i => typeof i !== 'string' || !/^(0|[1-9]\d*)$/.test(i) || !items[i])) {
       return res.status(400).render('ret_form', { ...form, goodsError: true })
     }
-    const refund = readRefund(input)
+    const refund = readRefund(input, data.payment, editing)
     if (refund.error) return res.status(400).send(refund.error)
-    if (editing?.returnReference && editing.account && refund.withoutForm && refund.refundMethod === 'bank') {
-      refund.account = editing.account
-      refund.bank = editing.bank
-    }
     const result = await dataSource.saveReturn({
       order: editing ? editing.order : input.order,
       ...refund,

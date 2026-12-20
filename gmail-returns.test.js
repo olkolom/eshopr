@@ -1,9 +1,10 @@
 const { test, expect, mock } = require('bun:test')
-const { parseMessage, importer } = require('./gmail-returns')
+const { parseMessage, importer, selectedItems } = require('./gmail-returns')
 const { scanMailbox } = require('./gmail')
 const { MongoClient } = require('mongodb')
 
-const shop = { order: '123456789', returnReference: 'VR11111111', account: '2000145399', bank: '0800' }
+const selection = [{ picture: 'shoe.jpg', size: '30', count: 1 }]
+const shop = { selection, order: '123456789', returnReference: 'VR11111111', account: '2000145399', bank: '0800' }
 const carrier = { order: shop.order, zasilkovnaNumber: 'Z0123456789' }
 
 function mail(store, account = '2000145399/0800') {
@@ -12,9 +13,10 @@ function mail(store, account = '2000145399/0800') {
     'From: test@' + domain,
     'Authentication-Results: mx.google.com; dmarc=pass header.from=' + domain,
     'Subject: ' + (store ? 'Žádost o vrácení zboží byla přijata' : 'Příjemce vytvořil vratku'),
-    'Content-Type: text/' + (store ? 'plain' : 'html') + '; charset=utf-8',
+    'Content-Type: text/html; charset=utf-8',
     '',
-    store ? 'Vratka č. VR11111111 z objednávky č. 123456789 Bankovní účet pro vrácení peněz:' + account + 'Měna:CZK'
+    store ? 'Vratka č. VR11111111 z objednávky č. 123456789 Bankovní účet pro vrácení peněz:' + account + 'Měna:CZK' +
+      '<table><tr><td><img src="https://example.org/shoe.jpg?v=2"></td><td>Boty<div>Velikost bot 30</div></td><td>1 ks</td><td>500</td></tr></table>'
       : '<p>Původní zásilka: Z 111 1111 111</p>Číslo objednávky: 123456789 Číslo vratky:&nbsp;Z 012 3456 789'
   ].join('\r\n'))
 }
@@ -61,6 +63,7 @@ test.if(process.env.GMAIL_TEST_LOCAL === '1')('isolated MongoDB import, retry, p
     const preview = importer(db)
     const apply = importer(db, true)
     expect(await apply(shop)).toBe('review')
+    await db.collection('products').insertOne({ prodId: '22222', pictures: ['other.jpg', 'shoe.jpg'] })
     for (const sk of [false, true]) {
       const order = sk ? '222222222' : shop.order
       const first = sk ? { order, zasilkovnaNumber: 'Z1111111111' } : shop
@@ -70,8 +73,8 @@ test.if(process.env.GMAIL_TEST_LOCAL === '1')('isolated MongoDB import, retry, p
         delivery: { nazev_postovne: sk ? 'GLS Slovensko' : 'GLS', postovne: 50 },
         payment: { nazev_platba: 'Platební karta online', castka_platba: 10 },
         origin: { date: { date: '2026-01-01' } },
-        row_list: ['11111','22222'].map(product_number => ({
-          product_number, variant_description: 'Velikost bot 30', count: 1, price_total_with_vat: 500
+        row_list: ['11111','22222','22222'].map((product_number, i) => ({
+          product_number, variant_description: i === 2 ? 'Velikost bot 31' : 'Velikost bot 30', count: 1, price_total_with_vat: 500
         }))
       })
       await returns.insertOne({ order, delivery: -50, items: [{ productId: '11111', size: '30' }] })
@@ -96,8 +99,10 @@ test.if(process.env.GMAIL_TEST_LOCAL === '1')('isolated MongoDB import, retry, p
       expect(await apply(first)).toBe('duplicate')
       expect(await apply(second)).toBe('duplicate')
       const record = await returns.findOne(filter)
-      expect(record).toMatchObject({ ...first, ...second, revision: sk ? 1 : 2, withoutForm: true,
-        zasilkovna: true, totalSum: -510 + (sk ? 99 : 80), totalCount: -1, refundMethod: 'bank' })
+      const { selection: ignored, ...fields } = { ...first, ...second }
+      expect(record.returnKeys).toEqual([JSON.stringify(['22222','30'])])
+      expect(record).toMatchObject({ ...fields, payment: 0, delivery: 0, revision: sk ? 1 : 2, withoutForm: true,
+        zasilkovna: true, totalSum: -500 + (sk ? 99 : 80), totalCount: -1, refundMethod: 'bank' })
       if (!sk) expect(record.comment).toBe('staff')
       expect(record.items[0].productId).toBe('22222')
       expect(await apply({ order, returnReference: 'VR33333333' })).toBe('review')
@@ -108,4 +113,21 @@ test.if(process.env.GMAIL_TEST_LOCAL === '1')('isolated MongoDB import, retry, p
     if (connected) await db.dropDatabase()
     await mongo.close()
   }
+})
+
+test('matches each picture and size, rejecting ambiguous, incomplete or partial selections', async () => {
+  const html = mail(true).toString().replace('</table>',
+    '<tr><td><img src="/coat.jpg"></td><td><div>Velikost oblečení zima 140</div></td><td>1</td><td>900</td></tr></table>')
+  const rows = (await parseMessage(html)).selection
+  expect(rows).toEqual([...selection, { picture: 'coat.jpg', size: '140', count: 1 }])
+  const products = [{ pictures: ['shoe.jpg'], prodId: 'A' }, { pictures: ['coat.jpg'], prodId: 'B' }]
+  const db = { collection: () => ({ find: () => ({ toArray: async () => products }) }) }
+  const shoe = { productId: 'A', size: '30', count: 1 }
+  const coat = { productId: 'B', size: '140', count: 1 }
+  expect(await selectedItems(db, rows, [shoe, { ...shoe, size: '31' }, coat])).toEqual([shoe, coat])
+  expect(await selectedItems(db, rows, [shoe])).toBeUndefined()
+  expect(await selectedItems(db, rows, [{ ...shoe, count: 2 }, coat])).toBeUndefined()
+  expect(await parseMessage(html.replace('Velikost bot 30', ''))).toBeUndefined()
+  products.push({ pictures: ['shoe.jpg'], prodId: 'C' })
+  expect(await selectedItems(db, rows, [shoe, coat, { ...shoe, productId: 'C' }])).toBeUndefined()
 })

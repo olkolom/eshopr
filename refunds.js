@@ -22,7 +22,11 @@ function editValues(record, items) {
     }
 }
 
-function readRefund(query) {
+function isOnlineTransfer(payment) {
+    return payment?.trim() === 'Online bankovní převod'
+}
+
+function readRefund(query, payment, editing) {
     const method = query.refundMethod
     const comment = typeof query.comment === 'string' ? query.comment.trim() : ''
     if (typeof method === 'string' && Object.hasOwn(labels, method)) {
@@ -41,10 +45,17 @@ function readRefund(query) {
         return { error: 'Neplatné číslo účtu' }
     }
     const input = useAccount ? (query.acc || '').trim() : ''
-    if (useAccount && !input && !comment) return { error: 'Není číslo účtu' }
+    if (useAccount && !input && !comment && !isOnlineTransfer(payment)) return { error: 'Není číslo účtu' }
     const details = input ? parseRefundAccount(input) : { account: '', bank: '' }
     if (!details) return { error: 'Zadejte platné číslo účtu ve tvaru 2000145399/0800 nebo platný IBAN.' }
     const refund = { refundMethod, withoutForm, zasilkovna, ...details, comment }
+    if (refundMethod === 'bank' && withoutForm && editing?.returnReference && editing.account) {
+        refund.account = editing.account
+        refund.bank = editing.bank
+    }
+    if (refundMethod === 'bank' && !refund.account && isOnlineTransfer(payment)) {
+        refund.refundMethod = 'card'
+    }
     if (zasilkovna && query.zasilkovnaNumber !== undefined) {
         const number = normalizeParcelNumber(query.zasilkovnaNumber)
         if (number === null) return { error: parcelNumberError }
@@ -167,4 +178,4 @@ async function insertReturn(collection, data, skOrder, editing) {
     return { record }
 }
 
-module.exports = { deductPostage, ensureParcelIndex, returnKey, readRefund, eligibleForRefund, buildReturn, insertReturn, findReturnedItems, editValues }
+module.exports = { isOnlineTransfer, deductPostage, ensureParcelIndex, returnKey, readRefund, eligibleForRefund, buildReturn, insertReturn, findReturnedItems, editValues }

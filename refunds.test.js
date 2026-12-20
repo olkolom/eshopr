@@ -513,3 +513,34 @@ test('in-transit list links to details without edit or receipt actions', async (
         expect(html.includes('/return/abc/delete')).toBe(isAdmin)
     }
 })
+
+test('returns show the return reference in place of the invoice', async () => {
+    const returns = [{ order: '123', invoice: 'INV123', returnReference: 'VR123' }]
+    const html = await ejs.renderFile('views/returns.ejs', { returns, isAdmin: false })
+    expect(html).toMatch(/<th>Objednávka<\/th>\s*<th>Vratka<\/th>\s*<th>Ks<\/th>/)
+    expect(html).toContain('<td>VR123</td>')
+    expect(html).not.toContain('Faktura')
+    expect(html).not.toContain('INV123')
+})
+
+test('online transfers use card refunds only when there is no bank account', async () => {
+    const payment = 'Online bankovní převod'
+    const bank = { refundMethod: 'bank' }
+    for (const extra of [{}, { acc: '  ' }, { withoutForm: '1' }, { comment: 'poznámka' }]) {
+        const refund = readRefund({ ...bank, ...extra }, payment)
+        expect(refund.refundMethod).toBe('card')
+        expect(eligibleForRefund(refund, 'card')).toBe(true)
+    }
+    const saved = { account: '19-2000145399', bank: '0800', refundMethod: 'bank' }
+    expect(readRefund({ ...bank, acc: '19-2000145399/0800' }, payment)).toMatchObject(saved)
+    expect(readRefund({ ...bank, withoutForm: '1' }, payment, { ...saved, returnReference: 'VR123' })).toMatchObject(saved)
+    expect(readRefund({ ...bank, acc: '123' }, payment).error).toBeTruthy()
+    for (const refundMethod of ['cancel', 'unclaimed', 'voucher', 'unknown']) {
+        expect(readRefund({ refundMethod }, payment).refundMethod).not.toBe('card')
+    }
+    const html = await ejs.renderFile('views/ret_form.ejs', {
+        id: 1, number: '1', items: [], delivery: '', deliveryPrice: 0, payment, paymentPrice: 0
+    })
+    expect(html).toContain('value="card" checked')
+    expect(html).toContain('Bez čísla účtu')
+})
